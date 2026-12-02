@@ -11,6 +11,7 @@ Flask and SQLite recipe management API featuring:
 from functools import wraps
 import sqlite3
 import os
+from dotenv import load_dotenv
 import jwt
 from datetime import datetime, timedelta, timezone
 
@@ -26,13 +27,12 @@ config_by_name = {
     "production": ProductionConfig,
 }
 
-DATABASE = "recipes.db"
 
 
 
 def get_db():
     if "db" not in g:
-        g.db = sqlite3.connect(DATABASE)
+        g.db = sqlite3.connect(current_app.config["DATABASE_PATH"])
         g.db.row_factory = sqlite3.Row
         g.db.execute("PRAGMA foreign_keys = ON")
     return g.db
@@ -157,10 +157,23 @@ def current_user_id():
 
 
 def create_app(config_name):
+    load_dotenv()
+
+    # Required configuration: no fallback values.
+    for key in ("JWT_SECRET_KEY", "DATABASE_PATH"):
+        value = os.environ.get(key)
+        if not value or not value.strip():
+            raise RuntimeError(f"{key} is required")
     app = Flask(__name__)
 
     config_class = config_by_name.get(config_name, Config)
     app.config.from_object(config_class)
+
+    app.config["DATABASE_PATH"] = os.environ.get("DATABASE_PATH")
+
+    debug_value = os.environ.get("FLASK_DEBUG")
+    if debug_value is not None:
+        app.config["DEBUG"] = debug_value.strip().lower() in ("true", "1")
 
     app.config["JWT_SECRET_KEY"] = os.environ.get("JWT_SECRET_KEY")
 

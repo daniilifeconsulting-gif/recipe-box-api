@@ -1,7 +1,10 @@
+import os
+
+
 class Config:
     DEBUG = False
     TESTING = False
-    DATABASE = "recipes.db"
+    DATABASE_PATH = os.environ.get("DATABASE_PATH")
     JWT_ALGORITHM = "HS256"
     JWT_EXPIRATION_MINUTES = 30
 
