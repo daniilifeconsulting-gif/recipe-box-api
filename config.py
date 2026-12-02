@@ -1,4 +1,7 @@
 import os
+from dotenv import load_dotenv
+
+load_dotenv()
 
 
 class Config:
@@ -19,3 +22,4 @@ class ProductionConfig(Config):
 
 class TestingConfig(Config):
     TESTING = True
+    DATABASE_PATH = None

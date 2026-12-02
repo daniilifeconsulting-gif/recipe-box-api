@@ -2,8 +2,10 @@ import sqlite3
 
 from flask import Blueprint, g, jsonify, request
 
+from ..db import get_db
+from ..recipe_data import list_recipes_for_user
+
 from app import (
-    get_db,
     recipe_to_dict,
     current_identity,
     current_user_id,
@@ -17,20 +19,7 @@ recipes_bp = Blueprint("recipes", __name__, url_prefix="/recipes")
 def list_recipes():
     identity = current_identity()
     db = get_db()
-
-    if identity and identity["role"] == "admin":
-        rows = db.execute(
-            "SELECT * FROM recipes ORDER BY id"
-        ).fetchall()
-    else:
-        user_id = identity["id"] if identity else None
-
-        rows = db.execute(
-            "SELECT * FROM recipes "
-            "WHERE is_public = 1 OR owner_id = ? "
-            "ORDER BY id",
-            (user_id,)
-        ).fetchall()
+    rows = list_recipes_for_user(db, identity)
 
     return jsonify([recipe_to_dict(r) for r in rows])
 

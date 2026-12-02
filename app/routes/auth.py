@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from flask import Blueprint, current_app, jsonify, request
 from werkzeug.security import generate_password_hash, check_password_hash
 
-from app import get_db
+from ..db import get_db
 
 auth_bp = Blueprint("auth", __name__)
 

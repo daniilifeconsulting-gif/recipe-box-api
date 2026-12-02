@@ -11,6 +11,7 @@ Flask and SQLite recipe management API featuring:
 from functools import wraps
 import sqlite3
 import os
+import tempfile
 from dotenv import load_dotenv
 import jwt
 from datetime import datetime, timedelta, timezone
@@ -19,6 +20,7 @@ from flask import Flask, current_app, g, jsonify, request
 from werkzeug.security import generate_password_hash, check_password_hash
 
 from config import Config, DevelopmentConfig, TestingConfig, ProductionConfig
+from .db import get_db, close_db, init_db
 
 
 config_by_name = {
@@ -30,12 +32,6 @@ config_by_name = {
 
 
 
-def get_db():
-    if "db" not in g:
-        g.db = sqlite3.connect(current_app.config["DATABASE_PATH"])
-        g.db.row_factory = sqlite3.Row
-        g.db.execute("PRAGMA foreign_keys = ON")
-    return g.db
 
 
 def recipe_to_dict(row):
@@ -169,13 +165,23 @@ def create_app(config_name):
     config_class = config_by_name.get(config_name, Config)
     app.config.from_object(config_class)
 
-    app.config["DATABASE_PATH"] = os.environ.get("DATABASE_PATH")
+    if app.config["TESTING"]:
+        temp_dir = tempfile.mkdtemp(prefix="recipe-box-test-")
+        app.config["DATABASE_PATH"] = os.path.join(
+            temp_dir, "recipes.db"
+        )
+
+    if not app.config.get("DATABASE_PATH"):
+        raise RuntimeError("DATABASE_PATH is not configured for this environment")
 
     debug_value = os.environ.get("FLASK_DEBUG")
     if debug_value is not None:
         app.config["DEBUG"] = debug_value.strip().lower() in ("true", "1")
 
     app.config["JWT_SECRET_KEY"] = os.environ.get("JWT_SECRET_KEY")
+
+    # Ensure database tables exist at startup.
+    init_db(app)
 
     # Register application blueprints.
     from app.routes.auth import auth_bp
@@ -184,11 +190,7 @@ def create_app(config_name):
     app.register_blueprint(auth_bp)
     app.register_blueprint(recipes_bp)
 
-    @app.teardown_appcontext
-    def close_db(exception):
-        db = g.pop("db", None)
-        if db is not None:
-            db.close()
+    app.teardown_appcontext(close_db)
 
 
 
