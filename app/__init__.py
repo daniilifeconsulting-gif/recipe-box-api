@@ -8,16 +8,11 @@ Flask and SQLite recipe management API featuring:
 - Input validation and parameterized SQL queries
 """
 
-from functools import wraps
-import sqlite3
 import os
 import tempfile
 from dotenv import load_dotenv
-import jwt
-from datetime import datetime, timedelta, timezone
 
-from flask import Flask, current_app, g, jsonify, request
-from werkzeug.security import generate_password_hash, check_password_hash
+from flask import Flask, jsonify
 
 from config import Config, DevelopmentConfig, TestingConfig, ProductionConfig
 from .db import get_db, close_db, init_db
@@ -43,113 +38,12 @@ def recipe_to_dict(row):
         "is_public": bool(row["is_public"]),
     }
 
-def current_identity():
-    auth = request.headers.get("Authorization", "")
-    secret = current_app.config.get("JWT_SECRET_KEY")
-
-    if not secret or not auth.startswith("Bearer "):
-        return None
-
-    token = auth[7:].strip()
-
-    try:
-        claims = jwt.decode(
-            token,
-            secret,
-            algorithms=["HS256"],
-            options={"require": ["sub", "iat", "exp"]}
-        )
-
-        user_id = int(claims["sub"])
-
-        if user_id <= 0:
-            return None
-
-        user = get_db().execute(
-            "SELECT id, role FROM users WHERE id = ?",
-            (user_id,)
-        ).fetchone()
-
-        if not user:
-            return None
-
-        return {"id": user["id"], "role": user["role"]}
-
-    except (jwt.InvalidTokenError, ValueError, TypeError):
-        return None
-
-
-def login_required(fn):
-    @wraps(fn)
-    def wrapper(*args, **kwargs):
-        identity = current_identity()
-
-        if identity is None:
-            return jsonify({"error": "log in first"}), 401
-
-        # Attach identity to the request context.
-        g.identity = identity
-
-        return fn(*args, **kwargs)
-
-    return wrapper
-
-
-def owner_or_admin_required(fn):
-    @login_required
-    @wraps(fn)
-    def wrapper(recipe_id, *args, **kwargs):
-        identity = g.identity
-
-        recipe = get_db().execute(
-            "SELECT owner_id FROM recipes WHERE id = ?",
-            (recipe_id,)
-        ).fetchone()
-
-        if recipe is None:
-            return jsonify({"error": "recipe not found"}), 404
-
-        if identity["id"] != recipe["owner_id"] and identity["role"] != "admin":
-            return jsonify({
-                "error": "forbidden: you do not own this recipe"
-            }), 403
-
-        return fn(recipe_id, *args, **kwargs)
-
-    return wrapper
-
-
-def current_user_id():
-    auth = request.headers.get("Authorization", "")
-    secret = current_app.config.get("JWT_SECRET_KEY")
-
-    if not secret or not auth.startswith("Bearer "):
-        return None
-
-    token = auth[7:].strip()
-
-    try:
-        claims = jwt.decode(
-            token,
-            secret,
-            algorithms=["HS256"],
-            options={"require": ["sub", "iat", "exp"]}
-        )
-
-        user_id = int(claims["sub"])
-
-        if user_id <= 0:
-            return None
-
-        user = get_db().execute(
-            "SELECT id FROM users WHERE id = ?",
-            (user_id,)
-        ).fetchone()
-
-        return user_id if user else None
-
-    except (jwt.InvalidTokenError, ValueError, TypeError):
-        return None
+from .middleware import (
+    current_identity,
+    current_user_id,
+    login_required,
+    owner_or_admin_required
+)
 
 
 def create_app(config_name):

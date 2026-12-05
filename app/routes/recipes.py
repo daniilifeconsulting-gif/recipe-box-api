@@ -5,8 +5,9 @@ from flask import Blueprint, g, jsonify, request
 from ..db import get_db
 from ..recipe_data import list_recipes_for_user
 
-from app import (
-    recipe_to_dict,
+from app import recipe_to_dict
+
+from ..middleware import (
     current_identity,
     current_user_id,
     owner_or_admin_required
