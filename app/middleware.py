@@ -2,7 +2,8 @@ from functools import wraps
 
 from flask import current_app, g, jsonify, request
 
-from .db import get_db
+from .extensions import db
+from .models import User, Recipe
 from .services.auth import verify_access_token
 
 
@@ -20,17 +21,14 @@ def current_identity():
     if user_id is None:
         return None
 
-    user = get_db().execute(
-        "SELECT id, role FROM users WHERE id = ?",
-        (user_id,)
-    ).fetchone()
+    user = db.session.get(User, user_id)
 
     if not user:
         return None
 
     return {
-        "id": user["id"],
-        "role": user["role"]
+        "id": user.id,
+        "role": user.role
     }
 
 
@@ -61,10 +59,7 @@ def owner_or_admin_required(fn):
     def wrapper(recipe_id, *args, **kwargs):
         identity = g.identity
 
-        recipe = get_db().execute(
-            "SELECT owner_id FROM recipes WHERE id = ?",
-            (recipe_id,)
-        ).fetchone()
+        recipe = db.session.get(Recipe, recipe_id)
 
         if recipe is None:
             return jsonify({
@@ -72,7 +67,7 @@ def owner_or_admin_required(fn):
             }), 404
 
         if (
-            identity["id"] != recipe["owner_id"]
+            identity["id"] != recipe.owner_id
             and identity["role"] != "admin"
         ):
             return jsonify({

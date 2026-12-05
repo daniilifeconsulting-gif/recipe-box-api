@@ -1,11 +1,19 @@
-import sqlite3
+from sqlalchemy import update, delete
+from sqlalchemy.exc import IntegrityError
 
 from flask import Blueprint, g, jsonify, request
 
-from ..db import get_db
-from ..recipe_data import list_recipes_for_user
-
-from app import recipe_to_dict
+from ..extensions import db
+from ..models import Recipe
+from ..services.recipe_cache import (
+    get_cached_public_recipes,
+    invalidate_public_recipes,
+    cache_lock
+)
+from ..recipe_data import (
+    list_recipes_for_user,
+    get_visible_recipe
+)
 
 from ..middleware import (
     current_identity,
@@ -13,41 +21,55 @@ from ..middleware import (
     owner_or_admin_required
 )
 
-recipes_bp = Blueprint("recipes", __name__, url_prefix="/recipes")
+
+recipes_bp = Blueprint(
+    "recipes",
+    __name__,
+    url_prefix="/recipes"
+)
 
 
 @recipes_bp.get("")
 def list_recipes():
-    identity = current_identity()
-    db = get_db()
-    rows = list_recipes_for_user(db, identity)
+    if "Authorization" in request.headers:
+        identity = current_identity()
 
-    return jsonify([recipe_to_dict(r) for r in rows])
+        recipes = list_recipes_for_user(identity)
+
+        response = jsonify([
+            recipe.to_dict()
+            for recipe in recipes
+        ])
+
+        response.headers["X-Cache"] = "BYPASS"
+        response.headers["Cache-Control"] = "no-store"
+
+        return response
+
+    recipes, cache_status = get_cached_public_recipes()
+
+    response = jsonify(recipes)
+
+    response.headers["X-Cache"] = cache_status
+    response.headers["Cache-Control"] = "no-store"
+
+    return response
 
 
 @recipes_bp.get("/<int:recipe_id>")
 def get_recipe(recipe_id):
     identity = current_identity()
-    db = get_db()
 
-    if identity and identity["role"] == "admin":
-        row = db.execute(
-            "SELECT * FROM recipes WHERE id = ?",
-            (recipe_id,)
-        ).fetchone()
-    else:
-        user_id = identity["id"] if identity else None
+    recipe = get_visible_recipe(
+        recipe_id, identity
+    )
 
-        row = db.execute(
-            "SELECT * FROM recipes "
-            "WHERE id = ? AND (is_public = 1 OR owner_id = ?)",
-            (recipe_id, user_id)
-        ).fetchone()
+    if recipe is None:
+        return jsonify({
+            "error": "recipe not found"
+        }), 404
 
-    if row is None:
-        return jsonify({"error": "recipe not found"}), 404
-
-    return jsonify(recipe_to_dict(row))
+    return jsonify(recipe.to_dict())
 
 
 @recipes_bp.post("")
@@ -55,12 +77,16 @@ def create_recipe():
     user_id = current_user_id()
 
     if user_id is None:
-        return jsonify({"error": "log in first"}), 401
+        return jsonify({
+            "error": "log in first"
+        }), 401
 
     data = request.get_json(silent=True)
 
     if not isinstance(data, dict):
-        return jsonify({"error": "a JSON body is required"}), 400
+        return jsonify({
+            "error": "a JSON body is required"
+        }), 400
 
     title = data.get("title")
     ingredients = data.get("ingredients")
@@ -73,47 +99,56 @@ def create_recipe():
         ("instructions", instructions)
     ):
         if not isinstance(value, str):
-            return jsonify({"error": f"{name} must be text"}), 400
+            return jsonify({
+                "error": f"{name} must be text"
+            }), 400
 
         if name != "instructions" and not value.strip():
-            return jsonify({"error": f"{name} cannot be empty"}), 400
+            return jsonify({
+                "error": f"{name} cannot be empty"
+            }), 400
 
         if len(value) > 10000:
-            return jsonify({"error": f"{name} is too long"}), 400
+            return jsonify({
+                "error": f"{name} is too long"
+            }), 400
 
     if not isinstance(is_public, bool):
-        return jsonify({"error": "is_public must be boolean"}), 400
+        return jsonify({
+            "error": "is_public must be boolean"
+        }), 400
 
     if "owner_id" in data:
-        return jsonify({"error": "owner_id cannot be supplied"}), 400
+        return jsonify({
+            "error": "owner_id cannot be supplied"
+        }), 400
 
-    db = get_db()
+    recipe = Recipe(
+        title=title.strip(),
+        ingredients=ingredients.strip(),
+        instructions=instructions.strip(),
+        is_public=int(is_public),
+        owner_id=user_id
+    )
 
     try:
-        cur = db.execute(
-            """INSERT INTO recipes
-                (title, ingredients, instructions, is_public, owner_id)
-                VALUES (?, ?, ?, ?, ?)""",
-            (
-                title.strip(),
-                ingredients.strip(),
-                instructions.strip(),
-                int(is_public),
-                user_id
-            )
-        )
-        db.commit()
+        db.session.add(recipe)
+        db.session.flush()
 
-    except sqlite3.IntegrityError:
-        db.rollback()
-        return jsonify({"error": "a recipe with that title already exists"}), 409
+        result = recipe.to_dict()
 
-    row = db.execute(
-        "SELECT * FROM recipes WHERE id = ?",
-        (cur.lastrowid,)
-    ).fetchone()
+        with cache_lock:
+            db.session.commit()
+            invalidate_public_recipes()
 
-    return jsonify(recipe_to_dict(row)), 201
+    except IntegrityError:
+        db.session.rollback()
+
+        return jsonify({
+            "error": "a recipe with that title already exists"
+        }), 409
+
+    return jsonify(result), 201
 
 
 @recipes_bp.patch("/<int:recipe_id>")
@@ -124,65 +159,98 @@ def update_recipe(recipe_id):
     data = request.get_json(silent=True)
 
     if not isinstance(data, dict) or not data:
-        return jsonify({"error": "a JSON body is required"}), 400
+        return jsonify({
+            "error": "a JSON body is required"
+        }), 400
 
-    fields, values = [], []
+    values = {}
 
-    for column in ("title", "ingredients", "instructions"):
+    for column in (
+        "title",
+        "ingredients",
+        "instructions"
+    ):
         if column in data:
             value = data[column]
 
             if not isinstance(value, str):
-                return jsonify({"error": f"{column} must be text"}), 400
+                return jsonify({
+                    "error": f"{column} must be text"
+                }), 400
 
             if column != "instructions" and not value.strip():
-                return jsonify({"error": f"{column} cannot be empty"}), 400
+                return jsonify({
+                    "error": f"{column} cannot be empty"
+                }), 400
 
             if len(value) > 10000:
-                return jsonify({"error": f"{column} is too long"}), 400
+                return jsonify({
+                    "error": f"{column} is too long"
+                }), 400
 
-            fields.append(f"{column} = ?")
-            values.append(value.strip())
+            values[column] = value.strip()
 
     if "is_public" in data:
         if not isinstance(data["is_public"], bool):
-            return jsonify({"error": "is_public must be boolean"}), 400
+            return jsonify({
+                "error": "is_public must be boolean"
+            }), 400
 
-        fields.append("is_public = ?")
-        values.append(int(data["is_public"]))
-
-    if "owner_id" in data:
-        return jsonify({"error": "ownership cannot be changed"}), 400
-
-    if not fields:
-        return jsonify({"error": "nothing to update"}), 400
-
-    db = get_db()
-
-    values.extend((recipe_id, identity["id"], identity["role"]))
-
-    try:
-        cur = db.execute(
-            f"UPDATE recipes SET {', '.join(fields)} WHERE id = ? "
-            "AND (owner_id = ? OR ? = 'admin')",
-            values
+        values["is_public"] = int(
+            data["is_public"]
         )
 
-        if cur.rowcount == 0:
-            db.rollback()
-            return jsonify({"error": "recipe changed; retry"}), 409
+    if "owner_id" in data:
+        return jsonify({
+            "error": "ownership cannot be changed"
+        }), 400
 
-        db.commit()
-    except sqlite3.IntegrityError:
-        db.rollback()
-        return jsonify({"error": "a recipe with that title already exists"}), 409
+    if not values:
+        return jsonify({
+            "error": "nothing to update"
+        }), 400
 
-    row = db.execute(
-        "SELECT * FROM recipes WHERE id = ?",
-        (recipe_id,)
-    ).fetchone()
+    statement = update(Recipe).where(
+        Recipe.id == recipe_id
+    )
 
-    return jsonify(recipe_to_dict(row)), 200
+    if identity["role"] != "admin":
+        statement = statement.where(
+            Recipe.owner_id == identity["id"]
+        )
+
+    try:
+        result = db.session.execute(
+            statement.values(**values)
+        )
+
+        if result.rowcount == 0:
+            db.session.rollback()
+
+            return jsonify({
+                "error": "recipe changed; retry"
+            }), 409
+
+        recipe = db.session.get(
+            Recipe, recipe_id
+        )
+
+        db.session.refresh(recipe)
+
+        response = recipe.to_dict()
+
+        with cache_lock:
+            db.session.commit()
+            invalidate_public_recipes()
+
+    except IntegrityError:
+        db.session.rollback()
+
+        return jsonify({
+            "error": "a recipe with that title already exists"
+        }), 409
+
+    return jsonify(response), 200
 
 
 @recipes_bp.delete("/<int:recipe_id>")
@@ -190,18 +258,26 @@ def update_recipe(recipe_id):
 def delete_recipe(recipe_id):
     identity = g.identity
 
-    db = get_db()
-
-    cur = db.execute(
-        "DELETE FROM recipes WHERE id = ? "
-        "AND (owner_id = ? OR ? = 'admin')",
-        (recipe_id, identity["id"], identity["role"])
+    statement = delete(Recipe).where(
+        Recipe.id == recipe_id
     )
 
-    if cur.rowcount == 0:
-        db.rollback()
-        return jsonify({"error": "recipe changed; retry"}), 409
+    if identity["role"] != "admin":
+        statement = statement.where(
+            Recipe.owner_id == identity["id"]
+        )
 
-    db.commit()
+    result = db.session.execute(statement)
+
+    if result.rowcount == 0:
+        db.session.rollback()
+
+        return jsonify({
+            "error": "recipe changed; retry"
+        }), 409
+
+    with cache_lock:
+        db.session.commit()
+        invalidate_public_recipes()
 
     return "", 204

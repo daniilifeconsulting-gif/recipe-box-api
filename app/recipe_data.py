@@ -1,14 +1,37 @@
-def list_recipes_for_user(db, identity):
+from sqlalchemy import select, or_
+
+from .extensions import db
+from .models import Recipe
+
+
+def visible_recipes(identity):
+    statement = select(Recipe)
+
     if identity and identity["role"] == "admin":
-        return db.execute(
-            "SELECT * FROM recipes ORDER BY id"
-        ).fetchall()
+        return statement
 
-    user_id = identity["id"] if identity else None
+    if identity:
+        return statement.where(
+            or_(
+                Recipe.is_public == 1,
+                Recipe.owner_id == identity["id"]
+            )
+        )
 
-    return db.execute(
-        "SELECT * FROM recipes "
-        "WHERE is_public = 1 OR owner_id = ? "
-        "ORDER BY id",
-        (user_id,)
-    ).fetchall()
+    return statement.where(Recipe.is_public == 1)
+
+
+def list_recipes_for_user(identity):
+    statement = visible_recipes(identity).order_by(
+        Recipe.id
+    )
+
+    return db.session.scalars(statement).all()
+
+
+def get_visible_recipe(recipe_id, identity):
+    statement = visible_recipes(identity).where(
+        Recipe.id == recipe_id
+    )
+
+    return db.session.scalar(statement)

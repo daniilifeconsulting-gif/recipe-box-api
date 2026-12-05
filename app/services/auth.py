@@ -1,4 +1,5 @@
-import sqlite3
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 import jwt
 from datetime import datetime, timedelta, timezone
 
@@ -8,7 +9,8 @@ from werkzeug.security import (
     check_password_hash
 )
 
-from ..db import get_db
+from ..extensions import db
+from ..models import User
 
 
 def register_user(data):
@@ -38,18 +40,18 @@ def register_user(data):
         password, method="pbkdf2:sha256"
     )
 
-    db = get_db()
+    user = User(
+        username=username,
+        email=email,
+        password_hash=password_hash
+    )
 
     try:
-        db.execute(
-            "INSERT INTO users (username, email, password_hash) "
-            "VALUES (?, ?, ?)",
-            (username, email, password_hash)
-        )
-        db.commit()
+        db.session.add(user)
+        db.session.commit()
 
-    except sqlite3.IntegrityError:
-        db.rollback()
+    except IntegrityError:
+        db.session.rollback()
         return {"error": "username or email already exists"}, 409
 
     return {"message": "user registered"}, 201
@@ -60,9 +62,9 @@ def create_access_token(user, secret):
 
     return jwt.encode(
         {
-            "sub": str(user["id"]),
-            "username": user["username"],
-            "role": user["role"],
+            "sub": str(user.id),
+            "username": user.username,
+            "role": user.role,
             "iat": now,
             "exp": now + timedelta(minutes=30)
         },
@@ -92,23 +94,21 @@ def authenticate_user(data):
     if not secret:
         return {"error": "authentication unavailable"}, 503
 
-    db = get_db()
-
-    user = db.execute(
-        "SELECT id, username, password_hash, role "
-        "FROM users WHERE username = ?",
-        (username.strip(),)
-    ).fetchone()
+    user = db.session.scalar(
+        select(User).where(
+            User.username == username.strip()
+        )
+    )
 
     if not user or not check_password_hash(
-        user["password_hash"], password
+        user.password_hash, password
     ):
         return {"error": "invalid credentials"}, 401
 
     token = create_access_token(user, secret)
 
     return {
-        "username": user["username"],
+        "username": user.username,
         "token": token
     }, 200
 

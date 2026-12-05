@@ -10,12 +10,16 @@ Flask and SQLite recipe management API featuring:
 
 import os
 import tempfile
+from pathlib import Path
+from sqlalchemy.engine import URL
 from dotenv import load_dotenv
 
 from flask import Flask, jsonify
 
 from config import Config, DevelopmentConfig, TestingConfig, ProductionConfig
-from .db import get_db, close_db, init_db
+from .db import get_db, close_db
+from .extensions import db, migrate, cache, limiter
+from .models import User, Recipe
 
 
 config_by_name = {
@@ -46,7 +50,11 @@ from .middleware import (
 )
 
 
-def create_app(config_name):
+def create_app(
+    config_name,
+    *,
+    enable_rate_limits=None
+):
     load_dotenv()
 
     # Required configuration: no fallback values.
@@ -74,8 +82,56 @@ def create_app(config_name):
 
     app.config["JWT_SECRET_KEY"] = os.environ.get("JWT_SECRET_KEY")
 
-    # Ensure database tables exist at startup.
-    init_db(app)
+    # Configure SQLAlchemy using the selected database.
+    app.config["SQLALCHEMY_DATABASE_URI"] = URL.create(
+        "sqlite",
+        database=str(
+            Path(app.config["DATABASE_PATH"]).resolve()
+        )
+    )
+
+    app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
+
+    db.init_app(app)
+
+    # Process-local cache for public recipe listings.
+    app.config["CACHE_TYPE"] = "SimpleCache"
+    app.config["CACHE_DEFAULT_TIMEOUT"] = 60
+    app.config["CACHE_THRESHOLD"] = 500
+
+    cache.init_app(app)
+
+    # Enable rate limiting outside ordinary regression tests.
+    if enable_rate_limits is None:
+        enable_rate_limits = not app.config["TESTING"]
+
+    app.config["RATELIMIT_ENABLED"] = enable_rate_limits
+    app.config["RATELIMIT_HEADERS_ENABLED"] = True
+
+    limiter.init_app(app)
+
+    @app.errorhandler(429)
+    def rate_limit_exceeded(error):
+        response = error.get_response()
+        response.set_data(app.json.dumps({
+            "error": "rate limit exceeded",
+            "message": "Too many requests. Try again later."
+        }))
+        response.content_type = "application/json"
+        return response
+
+    migrate.init_app(
+        app,
+        db,
+        render_as_batch=True,
+        compare_type=True,
+        compare_server_default=True
+    )
+
+    # Preserve automatic setup for isolated tests.
+    if app.config["TESTING"]:
+        with app.app_context():
+            db.create_all()
 
     # Register application blueprints.
     from app.routes.auth import auth_bp
