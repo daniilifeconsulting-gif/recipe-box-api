@@ -17,7 +17,6 @@ from dotenv import load_dotenv
 from flask import Flask, jsonify
 
 from config import Config, DevelopmentConfig, TestingConfig, ProductionConfig
-from .db import get_db, close_db
 from .extensions import db, migrate, cache, limiter
 from .models import User, Recipe
 
@@ -140,7 +139,6 @@ def create_app(
     app.register_blueprint(auth_bp)
     app.register_blueprint(recipes_bp)
 
-    app.teardown_appcontext(close_db)
 
 
 

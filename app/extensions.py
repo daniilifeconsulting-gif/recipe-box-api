@@ -19,7 +19,6 @@ limiter = Limiter(
 
 
 # Enforce SQLite foreign keys on ORM connections.
-import sqlite3
 from sqlalchemy import event
 from sqlalchemy.engine import Engine
 
@@ -28,7 +27,7 @@ from sqlalchemy.engine import Engine
 def enable_sqlite_foreign_keys(
     dbapi_connection, connection_record
 ):
-    if isinstance(dbapi_connection, sqlite3.Connection):
+    if type(dbapi_connection).__module__ == "sqlite3":
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.close()

@@ -1,7 +1,10 @@
 import pytest
 
 from app import create_app
-from app.db import get_db
+from sqlalchemy import select, func
+from app.extensions import db
+from app.models import User, Recipe
+
 
 
 @pytest.fixture
@@ -36,9 +39,9 @@ def register_user(client):
 
 def user_count(client):
     with client.application.app_context():
-        return get_db().execute(
-            "SELECT COUNT(*) FROM users"
-        ).fetchone()[0]
+        return db.session.scalar(
+            select(func.count()).select_from(User)
+        )
 
 
 def test_successful_registration(client):
@@ -50,13 +53,11 @@ def test_successful_registration(client):
     assert user_count(client) == 1
 
     with client.application.app_context():
-        user = get_db().execute(
-            "SELECT role, password_hash FROM users"
-        ).fetchone()
+        user = db.session.scalar(select(User))
 
-        assert user["role"] == "user"
-        assert user["password_hash"] != VALID_USER["password"]
-
+        assert user is not None
+        assert user.role == "user"
+        assert user.password_hash != VALID_USER["password"]
 
 @pytest.mark.parametrize("field,value", [
     ("username", "another_user"),
@@ -161,15 +162,14 @@ def protected_data(client):
         assert response.status_code == 201
 
     with client.application.app_context():
-        db = get_db()
-
-        db.execute(
-            "UPDATE users SET role = 'admin' WHERE username = ?",
-            ("admin",)
+        admin = db.session.scalar(
+            select(User).where(User.username == "admin")
         )
+        assert admin is not None
+        admin.role = "admin"
 
-        for row in db.execute("SELECT id, username FROM users"):
-            users[row["username"]] = row["id"]
+        for user in db.session.scalars(select(User)):
+            users[user.username] = user.id
 
         recipes = [
             ("Public Recipe", 1, users["owner"]),
@@ -178,15 +178,17 @@ def protected_data(client):
         ]
 
         for title, public, owner_id in recipes:
-            db.execute(
-                """INSERT INTO recipes
-                (title, ingredients, instructions,
-                 is_public, owner_id)
-                VALUES (?, ?, ?, ?, ?)""",
-                (title, "Test ingredients", "", public, owner_id)
+            db.session.add(
+                Recipe(
+                    title=title,
+                    ingredients="Test ingredients",
+                    instructions="",
+                    is_public=public,
+                    owner_id=owner_id
+                )
             )
 
-        db.commit()
+        db.session.commit()
 
     for username in users:
         response = client.post("/login", json={
@@ -313,13 +315,14 @@ def test_invalid_jwt_edge_cases(client, protected_data, problem):
     now = datetime.now(timezone.utc)
 
     with client.application.app_context():
-        user = get_db().execute(
-            "SELECT id FROM users WHERE username = ?",
-            ("owner",)
-        ).fetchone()
+        user = db.session.scalar(
+            select(User).where(User.username == "owner")
+        )
+        assert user is not None
+        user_id = user.id
 
     claims = {
-        "sub": str(user["id"]),
+        "sub": str(user_id),
         "iat": now - timedelta(minutes=10),
         "exp": now + timedelta(minutes=30)
     }
@@ -365,12 +368,12 @@ def test_deleted_user_token(client, protected_data):
     token = protected_data["admin"]
 
     with client.application.app_context():
-        db = get_db()
-        db.execute(
-            "DELETE FROM users WHERE username = ?",
-            ("admin",)
+        admin = db.session.scalar(
+            select(User).where(User.username == "admin")
         )
-        db.commit()
+        assert admin is not None
+        db.session.delete(admin)
+        db.session.commit()
 
     response = client.patch(
         "/recipes/1",
@@ -410,23 +413,22 @@ def test_recipe_creation_authentication(
     )
 
     with client.application.app_context():
-        db = get_db()
+        recipe = db.session.scalar(
+            select(Recipe).where(
+                Recipe.title == "New Test Recipe"
+            )
+        )
 
-        recipe = db.execute(
-            "SELECT owner_id FROM recipes WHERE title = ?",
-            ("New Test Recipe",)
-        ).fetchone()
-
-        owner = db.execute(
-            "SELECT id FROM users WHERE username = ?",
-            ("owner",)
-        ).fetchone()
+        owner = db.session.scalar(
+            select(User).where(User.username == "owner")
+        )
+        assert owner is not None
 
         if token_type == "valid":
             assert response.status_code == 201
             assert response.get_json()["title"] == "New Test Recipe"
             assert recipe is not None
-            assert recipe["owner_id"] == owner["id"]
+            assert recipe.owner_id == owner.id
 
         else:
             assert response.status_code == 401
