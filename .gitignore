@@ -22,3 +22,16 @@ __pycache__/
 # Python files
 __pycache__/
 *.pyc
+
+# Microservices security and local data
+.env.*
+*.env
+!.env.example
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.log
+.pytest_cache/
+microservices-data/
