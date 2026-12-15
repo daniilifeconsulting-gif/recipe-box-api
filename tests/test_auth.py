@@ -184,7 +184,7 @@ def protected_data(client):
                     ingredients="Test ingredients",
                     instructions="",
                     is_public=public,
-                    owner_id=owner_id
+                    user_id=owner_id
                 )
             )
 
@@ -428,7 +428,7 @@ def test_recipe_creation_authentication(
             assert response.status_code == 201
             assert response.get_json()["title"] == "New Test Recipe"
             assert recipe is not None
-            assert recipe.owner_id == owner.id
+            assert recipe.user_id == owner.id
 
         else:
             assert response.status_code == 401

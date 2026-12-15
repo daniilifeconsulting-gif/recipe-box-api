@@ -118,7 +118,7 @@ def create_recipe():
             "error": "is_public must be boolean"
         }), 400
 
-    if "owner_id" in data:
+    if "owner_id" in data or "user_id" in data:
         return jsonify({
             "error": "owner_id cannot be supplied"
         }), 400
@@ -128,7 +128,7 @@ def create_recipe():
         ingredients=ingredients.strip(),
         instructions=instructions.strip(),
         is_public=int(is_public),
-        owner_id=user_id
+        user_id=user_id
     )
 
     try:
@@ -200,7 +200,7 @@ def update_recipe(recipe_id):
             data["is_public"]
         )
 
-    if "owner_id" in data:
+    if "owner_id" in data or "user_id" in data:
         return jsonify({
             "error": "ownership cannot be changed"
         }), 400
@@ -216,7 +216,7 @@ def update_recipe(recipe_id):
 
     if identity["role"] != "admin":
         statement = statement.where(
-            Recipe.owner_id == identity["id"]
+            Recipe.user_id == identity["id"]
         )
 
     try:
@@ -264,7 +264,7 @@ def delete_recipe(recipe_id):
 
     if identity["role"] != "admin":
         statement = statement.where(
-            Recipe.owner_id == identity["id"]
+            Recipe.user_id == identity["id"]
         )
 
     result = db.session.execute(statement)

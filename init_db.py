@@ -83,7 +83,7 @@ def initialize_database():
                     ingredients=ingredients,
                     instructions=instructions,
                     is_public=public,
-                    owner_id=owner.id
+                    user_id=owner.id
                 )
 
                 db.session.add(recipe)

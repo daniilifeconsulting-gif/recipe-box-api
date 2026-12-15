@@ -14,7 +14,7 @@ def visible_recipes(identity):
         return statement.where(
             or_(
                 Recipe.is_public == 1,
-                Recipe.owner_id == identity["id"]
+                Recipe.user_id == identity["id"]
             )
         )
 

@@ -42,7 +42,7 @@ class User(db.Model):
 
     recipes = db.relationship(
         "Recipe",
-        back_populates="owner"
+        back_populates="user"
     )
 
 
@@ -74,13 +74,13 @@ class Recipe(db.Model):
         server_default=db.text("1")
     )
 
-    owner_id = db.Column(
+    user_id = db.Column(
         db.Integer,
         db.ForeignKey("users.id"),
         nullable=False
     )
 
-    owner = db.relationship(
+    user = db.relationship(
         "User",
         back_populates="recipes"
     )

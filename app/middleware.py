@@ -67,7 +67,7 @@ def owner_or_admin_required(fn):
             }), 404
 
         if (
-            identity["id"] != recipe.owner_id
+            identity["id"] != recipe.user.id
             and identity["role"] != "admin"
         ):
             return jsonify({
