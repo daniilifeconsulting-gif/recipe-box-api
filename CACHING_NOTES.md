@@ -7,6 +7,8 @@
 - Timeout (TTL): 60 seconds
 - Cached endpoint: Anonymous GET /recipes
 - Concurrency protection: threading.RLock
+- Cache implementation: `app/services/recipe_cache.py`
+  (used by `app/routes/recipes.py`)
 
 ## Cache Invalidation
 
@@ -18,8 +20,9 @@ successful database commits for:
 - DELETE /recipes/<recipe_id>
 
 All successful recipe writes invalidate the public cache,
-including writes involving private recipes. This ensures
-changes in recipe visibility are also reflected correctly.
+including updates that change recipes from private to public
+or vice versa. This ensures visibility changes are reflected
+correctly.
 
 Failed transactions do not invalidate the cache.
 
@@ -40,12 +43,11 @@ Failed transactions do not invalidate the cache.
 
 ## Cache Response Headers
 
-- MISS: Data retrieved from the database and cached.
-- HIT: Data retrieved from the existing cache.
-- BYPASS: Request bypasses caching.
-
-GET /recipes also returns Cache-Control: no-store to
-prevent client-side and intermediary storage.
+- `X-Cache: MISS`: Data retrieved from the database and cached.
+- `X-Cache: HIT`: Data retrieved from the server-side cache.
+- `X-Cache: BYPASS`: Request bypasses server-side caching.
+- `Cache-Control: no-store`: Sent on GET /recipes to prevent
+  client-side and proxy caching.
 
 ## Smoke Test Results
 
@@ -74,9 +76,9 @@ within the current application process.
 
 ## Known Limitations
 
-SimpleCache and RLock are process-local. Multi-worker
-deployments require a shared cache and an appropriate
-cross-process consistency strategy.
+`SimpleCache` and `RLock` are process-local. Multi-worker
+deployments require a shared cache (e.g., Redis) and an
+appropriate cross-process invalidation strategy.
 
 Redis is a potential future improvement.
 
