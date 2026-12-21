@@ -98,13 +98,22 @@ Some performance improvement may result from reduced client
 setup overhead. However, the observed timing is consistent
 with overlapping the slow service's I/O waiting periods.
 
-## Summary Comparison
+| Execution model | Requests | Elapsed time | Speedup vs. synchronous |
+|---|---:|---:|---:|
+| Synchronous sequential | 3 | 3.083000000 s | 1.00x |
+| Threaded concurrent (3-run average) | 3 | 1.014065889 s | 3.04x |
+| Async sequential | 3 | 3.045110166 s | 1.01x |
+| Async concurrent | 3 | 1.020152584 s | 3.02x |
 
-| Execution Method | Requests | Elapsed Time | Speedup |
-|------------------|----------|--------------|---------|
-| Synchronous sequential | 3 | 3.083 seconds | 1.00x |
-| Threaded concurrent (average) | 3 | 1.014065889 seconds | 3.04x |
-| Asyncio concurrent | 3 | Pending | Pending |
+Concurrent async execution was approximately 2.98x faster than
+sequential async execution for the same three HTTP requests.
+
+Both threaded and asynchronous concurrency produced substantial
+improvements over sequential execution for this I/O-bound workload.
+
+The CPU-bound experiment is documented separately because it measures
+a different workload and cannot be directly compared with HTTP timings.
+
 
 ## Experiment 3: CPU-Bound Workload and the GIL
 
@@ -207,6 +216,118 @@ See `async_lab/DECISION_RULE.md` for the draft execution
 model decision rule.
 
 
-## Experiment 4: Asyncio Concurrent I/O Requests
+## Experiment 4: Sequential and Concurrent Async HTTP Requests
 
-Pending implementation and measurement.
+### Environment and Workload
+
+- Date: December 21, 2026
+- Machine: Same local Mac used for previous experiments
+- Project: recipe-box-api
+- Python: 3.9.6
+- HTTP client: httpx 0.28.1
+- Script: async_lab/async_http.py
+- Command: python -m async_lab.async_http
+- Service: Local slow-service on port 5001
+- Endpoint: http://127.0.0.1:5001/nutrition/eggs
+- HTTP method: GET
+- Number of requests: 3 per experiment
+- Server-reported delay: 1.0 second per request
+- Timing method: time.perf_counter()
+- Client management: One shared httpx.AsyncClient per experiment
+
+Both experiments used the same machine, endpoint, request count,
+HTTP client, and response-processing requirements. The primary
+difference was the execution model.
+
+### Experiment 4A: Sequential Async HTTP
+
+Implementation:
+
+```python
+for i, url in enumerate(URLS, start=1):
+    response = await client.get(url)
+```
+
+Each request was awaited individually before the next request began.
+
+Results:
+
+| Metric | Result |
+|---|---:|
+| Total requests | 3 |
+| Successful responses | 3 of 3 |
+| HTTP status codes | 200, 200, 200 |
+| Total elapsed time | 3.045110166 s |
+| Average elapsed time per request | 1.015036722 s |
+| Observed errors | 0 |
+
+All three responses contained the expected nutrition data for eggs.
+
+Although the HTTP client was asynchronous, the requests executed
+sequentially because each await completed before the next loop
+iteration began.
+
+### Experiment 4B: Concurrent Async HTTP
+
+Implementation:
+
+```python
+coros = [client.get(url) for url in URLS]
+responses = await asyncio.gather(*coros)
+```
+
+All three coroutine objects were created before awaiting gather.
+Asyncio scheduled them concurrently, allowing their independent
+network waiting periods to overlap.
+
+Results:
+
+| Metric | Result |
+|---|---:|
+| Total requests | 3 |
+| Successful responses | 3 of 3 |
+| HTTP status codes | 200, 200, 200 |
+| Total elapsed time | 1.020152584 s |
+| Observed errors | 0 |
+
+All three responses contained the same nutrition data as the
+sequential experiment.
+
+### Performance Comparison
+
+| Execution model | Requests | Elapsed time | Relative speedup |
+|---|---:|---:|---:|
+| Sequential async | 3 | 3.045110166 s | 1.00x |
+| Concurrent async | 3 | 1.020152584 s | 2.98x |
+
+- Absolute time saved: 2.024957582 seconds
+- Elapsed time reduction: approximately 66.50%
+- Concurrent speedup: approximately 2.98x
+
+### Observations
+
+Using an asynchronous HTTP client alone did not significantly
+reduce execution time compared with synchronous sequential requests.
+
+The performance improvement occurred when independent HTTP requests
+were scheduled concurrently using asyncio.gather().
+
+Instead of accumulating approximately three seconds of network
+waiting, the concurrent requests completed in approximately one
+second because their waiting periods overlapped.
+
+The results support using asynchronous concurrency for independent,
+I/O-bound workloads where reducing total wall-clock latency matters.
+
+### Benchmark Limitations
+
+- Each async execution model was measured once.
+- Both async experiments excluded client initialization and cleanup
+  from the timed section.
+- Response parsing and printing were included in the timed section.
+- The service ran locally with a controlled artificial delay.
+- Production network conditions, connection limits, server capacity,
+  rate limits, and workload dependencies may affect performance.
+- The threaded benchmark was averaged across three runs, so the small
+  difference between threaded and async concurrent timings is not
+  sufficient to establish which execution model is faster.

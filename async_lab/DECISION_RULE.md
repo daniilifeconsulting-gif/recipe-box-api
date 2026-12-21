@@ -1,65 +1,84 @@
-# DRAFT — Execution Model Decision Rule
+# Execution Model Decision Rule
 
-## 1. Synchronous Execution
+We choose the execution model based on the workload and measured
+performance, not assumptions.
 
-When I/O is infrequent, the workload is small, or latency is
-not a major concern, I would prefer synchronous code because
-it is simpler to write, debug, test, and maintain.
+## Execution Models
 
-I would avoid threads or asynchronous execution in this
-situation because the additional complexity may outweigh
-the performance benefits.
+### Synchronous (Single-Threaded)
 
-## 2. Threaded Execution
+Use when logic is simple, calls are few or dependent, and current
+performance is acceptable. Synchronous execution is generally
+easier to read, maintain, and debug.
 
-When a workload is I/O-bound and involves significant waiting,
-I would prefer threads because they allow independent
-operations to overlap their waiting periods.
+### Threads
 
-My HTTP experiment demonstrated this by reducing execution
-time from 3.083 seconds to approximately 1.014 seconds,
-achieving a 3.04x speedup.
+Use threading for independent I/O-bound workloads when libraries
+provide blocking interfaces, such as `requests` or `httpx.Client`.
 
-I would avoid sequential execution in this situation because
-unnecessary blocking increases total execution time.
+Tools such as ThreadPoolExecutor allow multiple blocking HTTP or
+database operations to overlap, provided shared resources are
+managed safely.
 
-I would also avoid processes here because the work is mostly
-waiting on I/O, not heavy CPU processing, so extra processes
-would add overhead without a clear benefit.
+### Asyncio
 
-## 3. Multiprocessing
+Use asyncio for I/O-bound workloads with async-compatible libraries
+and independent operations that can safely overlap.
 
-When a workload is CPU-bound and consists of pure Python
-calculations, I would prefer multiprocessing in theory because
-separate processes can utilize multiple CPU cores without
-sharing the same GIL.
+This approach is particularly useful when reducing total wall-clock
+latency is important.
 
-I would not choose threads for CPU parallelism because my
-counting experiment demonstrated only a small performance
-improvement compared with the substantial improvement
-observed in my I/O-bound experiment.
+Recommended pattern:
 
-My original sequential CPU baseline was approximately
-1.133 seconds, compared with approximately 1.110 seconds
-for threaded execution, representing only a 1.02x speedup.
+```python
+async with httpx.AsyncClient() as client:
+    # Create coroutines first; gather lets their I/O overlap.
+    coros = [client.get(url) for url in URLS]
+    responses = await asyncio.gather(*coros)
+```
 
-Multiprocessing has not yet been benchmarked.
+#### Benchmark Evidence
 
-## 4. Asynchronous Execution
+Both experiments used the same machine, endpoint, HTTP client,
+and three identical requests to the local slow HTTP service.
 
-I would consider asynchronous execution for workloads
-involving many concurrent I/O operations because it can
-overlap waiting without requiring a separate thread for
-every operation.
+| Execution model | Requests | Elapsed time |
+|---|---:|---:|
+| Sequential async | 3 | 3.045110166 s |
+| Concurrent async | 3 | 1.020152584 s |
 
-However, I would not yet recommend asyncio over threading
-based on performance because I have not measured its
-execution time or evaluated its implementation complexity.
+- Speedup: approximately 2.98x
+- Elapsed time reduction: approximately 66.50%
+- Successful responses: 3 of 3 in each experiment
 
-## Decision Rule Status
+Concurrent execution was roughly three times faster because
+independent network waiting periods overlapped instead of stacking.
 
-Status: DRAFT
+See [TIMINGS.md](TIMINGS.md) for detailed measurements, methodology,
+and benchmark limitations.
 
-This decision rule remains a DRAFT until I complete the
-asyncio experiment and compare its results with my
-synchronous and threaded measurements.
+### Multiprocessing
+
+Consider multiprocessing for CPU-bound workloads that benefit from
+using multiple CPU cores, such as heavy computation or data processing.
+
+Account for process creation, communication, and serialization overhead.
+
+## Important Constraints
+
+- Async does not inherently make a single HTTP call faster.
+- Async and threading do not inherently solve pure Python CPU-bound
+  performance problems in standard GIL-enabled CPython.
+- Dependent requests may still require sequential execution.
+- Concurrency must respect API rate limits and server capacity.
+- Consider connection limits, timeouts, error handling, and shared
+  resource safety.
+- Additional complexity must be justified by measurable benefits.
+
+## Rule of Thumb
+
+- **Sync** for simple or dependent workflows.
+- **Threads** for blocking I/O libraries.
+- **Asyncio** for independent asynchronous I/O.
+- **Multiprocessing** for substantial CPU-heavy workloads.
+- Always validate execution model decisions with real measurements.
