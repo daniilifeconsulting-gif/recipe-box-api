@@ -108,7 +108,104 @@ with overlapping the slow service's I/O waiting periods.
 
 ## Experiment 3: CPU-Bound Workload and the GIL
 
-Pending implementation and measurement.
+- Date: December 21, 2026
+- Command: `python cpu_timing.py`
+- Python version: CPython 3.9.6
+- Function: `count_up_to(n)`
+- Workload: Pure Python integer counting
+- Iterations per call: 20,000,000
+- Calls per execution method: 3
+- Total iterations per execution method: 60,000,000
+- Timing method: `time.perf_counter()`
+
+### Workload Calibration
+
+| Iterations | Elapsed Time (seconds) |
+|------------|------------------------|
+| 10,000,000 | 0.204874250 |
+| 20,000,000 | 0.371964791 |
+| 20,000,000 | 0.367832667 |
+| 20,000,000 | 0.381788125 |
+
+Average single-call time: 0.373861861 seconds.
+
+The workload of 20,000,000 iterations was selected because
+it consistently met the target duration of 0.3–1.0 seconds.
+
+### Original Sequential CPU Baseline
+
+| Run | Total Elapsed (seconds) | Validation |
+|-----|-------------------------|------------|
+| 1   | 1.122347542 | Passed |
+| 2   | 1.138980000 | Passed |
+| 3   | 1.136884792 | Passed |
+
+Average sequential execution time: 1.132737445 seconds.
+
+### Paired Sequential and Threaded CPU Measurements
+
+| Run | Sequential (seconds) | Threaded (seconds) | Validation |
+|-----|----------------------|--------------------|------------|
+| 1   | 1.210597167 | 1.113840125 | Passed |
+| 2   | 1.209330958 | 1.111637375 | Passed |
+| 3   | 1.204234459 | 1.104804042 | Passed |
+
+All sequential and threaded calculations returned the
+expected value of 20,000,000.
+
+### Performance Comparison
+
+| Metric | Result |
+|--------|--------|
+| Original sequential average | 1.132737445 seconds |
+| Paired sequential average | 1.208054195 seconds |
+| Threaded average | 1.110093847 seconds |
+| Speedup against original baseline | 1.0204x |
+| Time reduction against original baseline | 2.00% |
+| Speedup against paired baseline | 1.0882x |
+| Time reduction against paired baseline | 8.11% |
+| Validation success rate | 100% |
+
+### Observations
+
+Threading produced a small measured improvement for this
+CPU-bound workload, but nothing comparable to the 3.04x
+speedup observed in the I/O-bound experiment.
+
+The GIL in CPython 3.9.6 prevents multiple threads within
+the same process from executing Python bytecode simultaneously.
+
+Unlike the HTTP workload, the counting function has no
+significant I/O waiting periods to overlap.
+
+Separate processes could theoretically provide CPU parallelism
+by utilizing multiple CPU cores, but multiprocessing has not
+been measured in this experiment.
+
+### Experimental Limitations
+
+The sequential experiment always executes before the threaded
+experiment in the paired benchmark.
+
+CPU frequency, background activity, interpreter behavior,
+thread scheduling, and execution order may influence results.
+
+The small measured improvement cannot conclusively be
+attributed to threading itself.
+
+### Conclusion
+
+Threads provided substantial benefits for the I/O-bound
+workload but limited benefits for the pure Python CPU-bound
+workload.
+
+These findings support choosing execution models based on
+the characteristics of the workload rather than assuming
+that concurrency always improves performance.
+
+See `async_lab/DECISION_RULE.md` for the draft execution
+model decision rule.
+
 
 ## Experiment 4: Asyncio Concurrent I/O Requests
 
