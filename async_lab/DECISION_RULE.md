@@ -82,3 +82,82 @@ Account for process creation, communication, and serialization overhead.
 - **Asyncio** for independent asynchronous I/O.
 - **Multiprocessing** for substantial CPU-heavy workloads.
 - Always validate execution model decisions with real measurements.
+
+---
+
+## Async Flask Views: Team Engineering Rules
+
+### 1. Use Async for Independent I/O
+
+Use async Flask views when a single incoming request needs
+multiple independent asynchronous I/O operations.
+
+Use asyncio.gather() when the operations can overlap and
+their results are required before returning a response.
+
+### 2. Blocking Operations Remain Blocking
+
+Declaring a function with async def does not automatically
+make synchronous database queries or other blocking
+operations asynchronous.
+
+Any blocking operation executed on the event loop thread
+pauses other overlapping work on that loop until it finishes.
+
+### 3. Placement Matters
+
+Blocking operations before or after the concurrent async
+section add serialized latency without interrupting that
+section's overlap.
+
+Blocking operations executed while other async tasks are
+active can stall those tasks.
+
+Slow or unpredictable synchronous operations should be
+isolated appropriately or replaced with async-compatible
+alternatives.
+
+### 4. Respect Server Capacity Limits
+
+Async improves individual request latency by overlapping
+independent I/O.
+
+Under Flask's traditional WSGI model, each incoming request
+still occupies a worker until completion.
+
+Async does not automatically increase worker counts,
+eliminate resource limits, or provide CPU parallelism.
+
+Shorter request durations may improve throughput by freeing
+workers sooner, but server-wide capacity must be measured
+independently.
+
+### 5. Measure Before Making Performance Claims
+
+Recipe Box API measurements:
+
+- Original async view: 1.090756 seconds.
+- With synchronous ORM query: 1.103542 seconds.
+- After removing ORM query: 1.091652 seconds.
+
+All three conditions returned HTTP 200 and all three
+nutrition responses.
+
+These results support request-local concurrency but do not
+establish the exact cost of the database query or production
+server throughput.
+
+### 6. Preserve Reliability
+
+Async endpoints must still consider:
+
+- Request and upstream timeouts.
+- Error handling and graceful partial results.
+- Connection and concurrency limits.
+- Database session safety.
+- Authentication and authorization.
+- Data consistency.
+- Resource consumption.
+
+Performance improvements must not compromise security,
+correctness, or reliability.

@@ -476,3 +476,106 @@ This approach provides graceful degradation instead
 of allowing an expected timeout to fail the entire batch.
 
 No retries were introduced.
+---
+
+## Experiment 6: Async Flask Views and Blocking ORM Operations
+
+Date: December 21, 2026
+
+### Objective
+
+Measure request-local asynchronous concurrency inside a
+real Flask endpoint and examine the impact of synchronous
+database operations on the event loop.
+
+### Environment
+
+- Python 3.9.6
+- Flask with async support enabled
+- HTTPX AsyncClient
+- SQLAlchemy synchronous ORM
+- Recipe Box API: port 5000
+- Slow nutrition service: port 5001
+- Simulated service delay: 1 second per nutrition request
+
+### Endpoint
+
+GET /recipes/nutrition
+
+Three independent HTTP requests for eggs, tomatoes, and
+chicken are executed concurrently using asyncio.gather().
+
+### Measurement Command
+
+```bash
+curl -sS \
+  -w '\n\nHTTP Status: %{http_code}\nConnection Time: %{time_connect}s\nTime to First Byte: %{time_starttransfer}s\nTotal Time: %{time_total}s\n' \
+  http://127.0.0.1:5000/recipes/nutrition
+```
+
+### Results
+
+| Condition | HTTP Status | Connection Time | Time to First Byte | Total Time |
+|---|---:|---:|---:|---:|
+| Original async view | 200 | 0.001821 s | 1.090608 s | 1.090756 s |
+| With blocking ORM query | 200 | 0.002815 s | 1.103402 s | 1.103542 s |
+| After ORM removal | 200 | 0.001951 s | 1.091526 s | 1.091652 s |
+
+All three conditions returned all three nutrition responses.
+
+### Blocking ORM Experiment
+
+The following temporary synchronous query was placed before
+the concurrent HTTP section:
+
+```python
+recipe_count = db.session.query(Recipe).count()
+print(f"Synchronous ORM recipe count: {recipe_count}", flush=True)
+```
+
+The server confirmed that the database contained 7 recipes.
+
+### Timing Differences
+
+- Original to blocking: +0.012786 s (12.786 ms).
+- Percentage increase: approximately 1.17%.
+- Blocking to final: -0.011890 s (11.890 ms).
+- Original to final: +0.000896 s (0.896 ms).
+- Final deviation from original: approximately 0.082%.
+
+### Interpretation
+
+The three HTTP requests overlap, allowing the endpoint to
+complete in approximately the duration of one slow request.
+
+The synchronous ORM query blocks the event loop while it
+executes. Because it runs before asyncio.gather(), it does
+not interrupt the overlap of the three HTTP requests.
+
+Removing the temporary query restored response time close
+to the original baseline.
+
+### Limitations
+
+Only one measurement was collected for each Flask condition.
+The ORM query was not timed independently. Timing differences
+may include normal runtime, connection, and logging overhead.
+
+Earlier lab benchmarks and curl measurements have different
+timing boundaries and are not strictly equivalent.
+
+These experiments measure individual request latency, not
+production throughput or maximum server concurrency.
+
+### Conclusion
+
+Async reduces individual request latency when independent
+I/O operations overlap. Blocking operations remain blocking
+even inside async functions.
+
+Under Flask's WSGI model, each request still occupies a
+worker until completion.
+
+The temporary ORM query was removed after the experiment.
+
+See async_views_notes.md for the complete portfolio write-up.

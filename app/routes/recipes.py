@@ -1,7 +1,10 @@
+import asyncio
+import httpx
+
 from sqlalchemy import update, delete
 from sqlalchemy.exc import IntegrityError
 
-from flask import Blueprint, g, jsonify, request
+from flask import Blueprint, current_app, g, jsonify, request
 
 from ..extensions import db
 from ..models import Recipe
@@ -27,6 +30,31 @@ recipes_bp = Blueprint(
     __name__,
     url_prefix="/recipes"
 )
+
+
+@recipes_bp.get("/nutrition")
+async def get_recipe_nutrition():
+    base_url = current_app.config["SLOW_SERVICE_BASE_URL"].rstrip("/")
+
+    urls = [
+        f"{base_url}/nutrition/eggs",
+        f"{base_url}/nutrition/tomatoes",
+        f"{base_url}/nutrition/chicken",
+    ]
+
+    async with httpx.AsyncClient() as client:
+        responses = await asyncio.gather(
+            *(client.get(url) for url in urls)
+        )
+
+    for response in responses:
+        response.raise_for_status()
+
+    return jsonify({
+        "eggs": responses[0].json(),
+        "tomatoes": responses[1].json(),
+        "chicken": responses[2].json(),
+    })
 
 
 @recipes_bp.get("")
