@@ -45,6 +45,13 @@ class User(db.Model):
         back_populates="user"
     )
 
+    favorites = db.relationship(
+        "Favorite",
+        back_populates="user",
+        cascade="all, delete-orphan",
+        passive_deletes=True
+    )
+
 
 class Recipe(db.Model):
     __tablename__ = "recipes"
@@ -85,6 +92,13 @@ class Recipe(db.Model):
         back_populates="recipes"
     )
 
+    favorites = db.relationship(
+        "Favorite",
+        back_populates="recipe",
+        cascade="all, delete-orphan",
+        passive_deletes=True
+    )
+
     def to_dict(self):
         return {
             "id": self.id,
@@ -93,3 +107,45 @@ class Recipe(db.Model):
             "instructions": self.instructions,
             "is_public": bool(self.is_public)
         }
+
+
+class Favorite(db.Model):
+    __tablename__ = "favorites"
+
+    __table_args__ = (
+        db.UniqueConstraint(
+            "user_id",
+            "recipe_id",
+            name="uq_favorites_user_recipe"
+        ),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+
+    user_id = db.Column(
+        db.Integer,
+        db.ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False
+    )
+
+    recipe_id = db.Column(
+        db.Integer,
+        db.ForeignKey("recipes.id", ondelete="CASCADE"),
+        nullable=False
+    )
+
+    created_at = db.Column(
+        db.DateTime,
+        nullable=False,
+        server_default=db.func.now()
+    )
+
+    user = db.relationship(
+        "User",
+        back_populates="favorites"
+    )
+
+    recipe = db.relationship(
+        "Recipe",
+        back_populates="favorites"
+    )

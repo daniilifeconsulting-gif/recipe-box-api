@@ -86,3 +86,19 @@ Redis is a potential future improvement.
 
 Security, authorization, and data consistency take
 priority over caching performance.
+
+## Favorites Feature
+
+The following endpoints are also excluded from caching:
+
+- POST /recipes/<recipe_id>/favorite
+- DELETE /recipes/<recipe_id>/favorite
+- GET /favorites
+
+Favorites contain user-specific information and must reflect
+current ownership and recipe visibility.
+
+All favorites responses use Cache-Control: no-store.
+Favorite mutations do not invalidate the public recipe cache.
+
+See FAVORITES_NOTES.md for the full design and test results.

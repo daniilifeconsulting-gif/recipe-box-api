@@ -135,9 +135,11 @@ def create_app(
     # Register application blueprints.
     from app.routes.auth import auth_bp
     from app.routes.recipes import recipes_bp
+    from app.routes.favorites import favorites_bp
 
     app.register_blueprint(auth_bp)
     app.register_blueprint(recipes_bp)
+    app.register_blueprint(favorites_bp)
 
 
 

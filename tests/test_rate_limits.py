@@ -172,3 +172,137 @@ def test_rate_limit_separate_ip(limited_client):
     print("\nFirst IP: HTTP 429")
     print("Different IP: HTTP 401")
     print("Independent IP allowances verified.")
+
+
+def test_favorites_not_rate_limited(limited_client):
+    response = limited_client.post(
+        "/register",
+        json={
+            "username": "favorites_rate_test",
+            "email": "favorites_rate@example.com",
+            "password": "SecureTestPassword123"
+        }
+    )
+
+    assert response.status_code == 201
+
+    response = limited_client.post(
+        "/login",
+        json={
+            "username": "favorites_rate_test",
+            "password": "SecureTestPassword123"
+        }
+    )
+
+    assert response.status_code == 200
+
+    headers = {
+        "Authorization": "Bearer " + response.get_json()["token"]
+    }
+
+    response = limited_client.post(
+        "/recipes",
+        headers=headers,
+        json={
+            "title": "Favorites Rate Test Recipe",
+            "ingredients": "flour",
+            "instructions": "Mix",
+            "is_public": True
+        }
+    )
+
+    assert response.status_code == 201
+
+    recipe_id = response.get_json()["id"]
+    path = f"/recipes/{recipe_id}/favorite"
+
+    for attempt in range(10):
+        assert limited_client.post(
+            path, headers=headers
+        ).status_code == 201
+
+        assert limited_client.get(
+            "/favorites", headers=headers
+        ).status_code == 200
+
+        assert limited_client.delete(
+            path, headers=headers
+        ).status_code == 204
+
+    print("\nFavorite additions: 10/10 HTTP 201")
+    print("Favorite reads: 10/10 HTTP 200")
+    print("Favorite removals: 10/10 HTTP 204")
+    print("Favorites unaffected by authentication rate limits.")
+
+
+def test_favorites_not_rate_limited(limited_client):
+    response = limited_client.post(
+        "/register",
+        json={
+            "username": "favorite_limit_user",
+            "email": "favorite_limit@example.com",
+            "password": "SecureTestPassword123"
+        }
+    )
+
+    assert response.status_code == 201
+
+    response = limited_client.post(
+        "/login",
+        json={
+            "username": "favorite_limit_user",
+            "password": "SecureTestPassword123"
+        }
+    )
+
+    assert response.status_code == 200
+
+    headers = {
+        "Authorization": "Bearer " +
+        response.get_json()["token"]
+    }
+
+    response = limited_client.post(
+        "/recipes",
+        headers=headers,
+        json={
+            "title": "Favorite Rate Limit Test",
+            "ingredients": "flour",
+            "instructions": "Mix",
+            "is_public": True
+        }
+    )
+
+    assert response.status_code == 201
+
+    recipe_id = response.get_json()["id"]
+    path = f"/recipes/{recipe_id}/favorite"
+
+    for attempt in range(10):
+        response = limited_client.post(
+            path, headers=headers
+        )
+
+        assert response.status_code == 201
+
+        response = limited_client.get(
+            "/favorites", headers=headers
+        )
+
+        assert response.status_code == 200
+        assert len(response.get_json()) == 1
+
+        response = limited_client.delete(
+            path, headers=headers
+        )
+
+        assert response.status_code == 204
+
+    assert limited_client.get(
+        "/favorites", headers=headers
+    ).get_json() == []
+
+    print("\nFavorite additions: 10/10 HTTP 201")
+    print("Favorite list requests: 10/10 HTTP 200")
+    print("Favorite removals: 10/10 HTTP 204")
+    print("Favorites unaffected by authentication rate limits.")
