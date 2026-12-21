@@ -10,6 +10,10 @@ class Config:
     DATABASE_PATH = os.environ.get("DATABASE_PATH")
     JWT_ALGORITHM = "HS256"
     JWT_EXPIRATION_MINUTES = 30
+    SLOW_SERVICE_BASE_URL = os.environ.get(
+        "SLOW_SERVICE_BASE_URL",
+        "http://127.0.0.1:5001",
+    )
 
 
 class DevelopmentConfig(Config):

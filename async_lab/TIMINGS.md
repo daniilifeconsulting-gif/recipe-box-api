@@ -331,3 +331,148 @@ I/O-bound workloads where reducing total wall-clock latency matters.
 - The threaded benchmark was averaged across three runs, so the small
   difference between threaded and async concurrent timings is not
   sufficient to establish which execution model is faster.
+## Experiment 5: Async HTTP Timeouts and Partial Results
+
+### Environment and Methodology
+
+- Date: December 21, 2026
+- Project: recipe-box-api
+- Python: 3.9.6
+- HTTP client: httpx 0.28.1
+- Script: async_lab/timeouts.py
+- Command: `time python -m async_lab.timeouts`
+- Configured timeout: `TIMEOUT_SECONDS = 0.5`
+- Normal nutrition service delay: 1.0 second
+- Timeout mechanism: asyncio.wait_for()
+- Concurrent execution: asyncio.gather()
+- HTTP client management: One shared httpx.AsyncClient
+- Retries: None
+
+### Measured Results
+
+| Experiment | Requests | Success | Timeout | Connection errors | Wall-clock time |
+|---|---:|---:|---:|---:|---:|
+| Single request, unhandled timeout | 1 | 0 | 1 | 0 | 0.759 s |
+| Single request, service stopped | 1 | 0 | 0 | 1 | 0.220 s |
+| Concurrent nutrition requests, run 1 | 3 | 0 | 3 | 0 | 0.740 s |
+| Concurrent nutrition requests, run 2 | 3 | 0 | 3 | 0 | 0.723 s |
+| Concurrent mixed endpoints | 3 | 1 | 2 | 0 | 0.731 s |
+| Concurrent mixed endpoints, config-driven | 3 | 1 | 2 | 0 | 0.728 s |
+
+### Exception Behavior
+
+When the service was running, asyncio.wait_for() cancelled
+the underlying HTTP operation after the configured timeout
+and raised asyncio.TimeoutError.
+
+When the service was stopped, the connection attempt failed
+before the timeout expired and raised httpx.ConnectError.
+
+These are different failure conditions and should not be
+treated as interchangeable exceptions.
+
+### Graceful Partial Results
+
+The fetch_with_timeout() function catches only
+asyncio.TimeoutError and returns a result dictionary
+containing:
+
+- status: "success" or "timeout"
+- url: the requested endpoint
+- data: parsed JSON on success or None on timeout
+
+Other exceptions are allowed to propagate.
+
+The fetch_many_with_timeouts() function uses asyncio.gather()
+to execute independent requests concurrently and return
+their results in the original input order.
+
+### Mixed-Result Experiment
+
+| Endpoint | Result |
+|---|---|
+| /nutrition/eggs | timeout |
+| /health | success |
+| /nutrition/tomatoes | timeout |
+
+Total requests: 3
+Successful requests: 1
+Timed-out requests: 2
+Wall-clock time: 0.731 seconds
+
+Every nutrition endpoint uses a fixed one-second delay.
+The intentionally fast health endpoint was included to
+demonstrate mixed results without modifying the supplied
+slow service.
+
+All three result dictionaries were returned without an
+unhandled exception.
+
+### Configuration-Driven Service Address
+
+The slow-service address is defined through
+SLOW_SERVICE_BASE_URL in the existing Config class.
+
+The setting supports an environment variable override
+and defaults to the local slow-service address.
+
+The timeout script imports DevelopmentConfig and reads
+the inherited configuration value inside main(), rather
+than hard-coding the host and port in the script.
+
+### Configuration Verification
+
+The SLOW_SERVICE_BASE_URL environment variable override
+was successfully verified using http://localhost:9999.
+
+The subsequent normal execution used the configured local
+service address and returned one successful result and
+two marked timeout results in 0.728 seconds.
+
+No unhandled exceptions occurred.
+
+### Timeout Selection and Trade-Off
+
+By choosing a 0.5-second timeout, I prioritize faster,
+more predictable batch responses over complete nutrition
+data, deliberately sacrificing results that would have
+arrived between 0.5 seconds and the service's normal
+one-second response time and returning clearly marked
+"status": "timeout" entries instead.
+
+A shorter timeout improves responsiveness but increases
+the likelihood of incomplete results. A longer timeout
+allows more requests to complete but increases potential
+waiting time.
+
+Production timeout values should be selected using
+measured service latency, application requirements,
+and the importance of complete data.
+
+### Benchmark Limitations
+
+- Shell timings include Python startup, imports, HTTP
+  client initialization, output processing, cancellation
+  cleanup, and shutdown.
+- The configured timeout is not an absolute wall-clock
+  deadline because cancellation and cleanup may require
+  additional time.
+- Cancelling the local HTTP request does not guarantee
+  that the remote service stops processing it.
+- The supplied service uses a fixed artificial delay
+  rather than realistic production latency distributions.
+- The successful mixed-result request was a health check,
+  not a nutrition lookup.
+- The 0.5-second timeout is intentionally aggressive for
+  demonstrating timeout behavior.
+
+### Conclusion
+
+Concurrent execution combined with individual timeout
+handling allows successful results to remain available
+even when other requests exceed their deadlines.
+
+This approach provides graceful degradation instead
+of allowing an expected timeout to fail the entire batch.
+
+No retries were introduced.
