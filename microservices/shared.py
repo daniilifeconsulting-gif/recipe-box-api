@@ -19,7 +19,7 @@ load_dotenv(PROJECT_ROOT / ".env")
 def required_env(name):
     value = os.getenv(name)
 
-    if not value:
+    if not value or not value.strip():
         raise RuntimeError(
             f"Required environment variable missing: {name}"
         )
@@ -41,6 +41,12 @@ RECIPES_SERVICE_URL = "http://127.0.0.1:5002"
 DOWNSTREAM_TIMEOUT = 2.0
 
 INTERNAL_TOKEN_HEADER = "X-Internal-Service-Token"
+
+
+if len(JWT_SECRET_KEY.encode("utf-8")) < 32:
+    raise RuntimeError(
+        "JWT_SECRET_KEY must be at least 32 bytes"
+    )
 
 
 if len(INTERNAL_SERVICE_TOKEN) < 32:

@@ -61,6 +61,13 @@ def create_app(
         value = os.environ.get(key)
         if not value or not value.strip():
             raise RuntimeError(f"{key} is required")
+
+        if key == "JWT_SECRET_KEY":
+            if len(value.encode("utf-8")) < 32:
+                raise RuntimeError(
+                    "JWT_SECRET_KEY must be at least 32 bytes"
+                )
+
     app = Flask(__name__)
 
     config_class = config_by_name.get(config_name, Config)
