@@ -31,6 +31,29 @@ recipes_bp = Blueprint(
     url_prefix="/recipes"
 )
 
+@recipes_bp.get("/nutrition/compare")
+def compare_recipe_nutrition():
+    base_url = current_app.config["SLOW_SERVICE_BASE_URL"].rstrip("/")
+
+    urls = [
+        f"{base_url}/nutrition/eggs",
+        f"{base_url}/nutrition/tomatoes",
+        f"{base_url}/nutrition/chicken",
+    ]
+
+    with httpx.Client() as client:
+        responses = []
+
+        for url in urls:
+            response = client.get(url)
+            response.raise_for_status()
+            responses.append(response)
+
+    return jsonify({
+        "eggs": responses[0].json(),
+        "tomatoes": responses[1].json(),
+        "chicken": responses[2].json(),
+    })
 
 @recipes_bp.get("/nutrition")
 async def get_recipe_nutrition():

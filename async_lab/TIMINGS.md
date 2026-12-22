@@ -579,3 +579,119 @@ worker until completion.
 The temporary ORM query was removed after the experiment.
 
 See async_views_notes.md for the complete portfolio write-up.
+
+---
+
+## Experiment 7: Sequential vs. Concurrent Async Flask Endpoint
+
+Date: December 22, 2026
+
+### Objective
+
+Measure the same Flask endpoint before and after converting
+sequential blocking HTTP requests into concurrent async
+HTTP requests.
+
+### Environment
+
+- Python 3.9.6
+- Flask
+- HTTPX
+- Recipe Box API: port 5000
+- Slow nutrition service: port 5001
+- Simulated service delay: 1 second per nutrition request
+
+### Endpoint
+
+GET /recipes/nutrition/compare
+
+The endpoint retrieves nutrition information for eggs,
+tomatoes, and chicken and combines their responses into
+a single JSON structure.
+
+### Phase 1: Sequential Implementation
+
+```python
+@recipes_bp.get("/nutrition/compare")
+def compare_recipe_nutrition():
+    base_url = current_app.config["SLOW_SERVICE_BASE_URL"].rstrip("/")
+
+    urls = [
+        f"{base_url}/nutrition/eggs",
+        f"{base_url}/nutrition/tomatoes",
+        f"{base_url}/nutrition/chicken",
+    ]
+
+    with httpx.Client() as client:
+        responses = []
+
+        for url in urls:
+            response = client.get(url)
+            response.raise_for_status()
+            responses.append(response)
+
+    return jsonify({
+        "eggs": responses[0].json(),
+        "tomatoes": responses[1].json(),
+        "chicken": responses[2].json(),
+    })
+```
+
+### Measurement Command
+
+```bash
+curl -sS \
+  -w '\n\nHTTP Status: %{http_code}\nTotal Time: %{time_total}s\n' \
+  http://127.0.0.1:5000/recipes/nutrition/compare
+```
+
+### Sequential Baseline Results
+
+| Run | Total Time |
+|---|---:|
+| 1 | 3.102475 s |
+| 2 | 3.041722 s |
+| 3 | 3.034138 s |
+| 4 | 3.055245 s |
+| Average | 3.058395 s |
+| Minimum | 3.034138 s |
+| Maximum | 3.102475 s |
+
+Timing range: 0.068337 seconds.
+
+Average overhead above the theoretical three-second
+service delay: 0.058395 seconds.
+
+The fourth measurement explicitly verified HTTP 200
+and complete JSON responses for all three ingredients.
+
+### Interpretation
+
+The synchronous implementation executes three independent
+HTTP requests sequentially. Each request must finish
+before the next request begins.
+
+The average response time of 3.058395 seconds is consistent
+with three one-second service delays plus application,
+HTTP, and runtime overhead.
+
+### Limitations
+
+These are local development measurements rather than
+production load tests. Four measurements provide a
+preliminary latency baseline but do not establish
+server-wide throughput or scalability.
+
+### Phase 2: Concurrent Async Implementation
+
+Pending.
+
+The next phase will convert the same endpoint to an
+async Flask view using HTTPX AsyncClient and
+asyncio.gather().
+
+The endpoint path, ingredients, configuration, and JSON
+response structure will remain unchanged.
+
+Four concurrent measurements will be collected to compare
+average latency, speedup, and percentage improvement.
