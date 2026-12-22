@@ -684,14 +684,466 @@ server-wide throughput or scalability.
 
 ### Phase 2: Concurrent Async Implementation
 
-Pending.
+The same endpoint was refactored into an asynchronous
+Flask view using HTTPX AsyncClient and asyncio.gather().
 
-The next phase will convert the same endpoint to an
-async Flask view using HTTPX AsyncClient and
-asyncio.gather().
+All three independent HTTP requests are scheduled
+concurrently rather than executed sequentially.
 
-The endpoint path, ingredients, configuration, and JSON
-response structure will remain unchanged.
+The endpoint path, ingredients, configuration, and
+intended JSON response structure remain unchanged.
 
-Four concurrent measurements will be collected to compare
-average latency, speedup, and percentage improvement.
+```python
+@recipes_bp.get("/nutrition/compare")
+async def compare_recipe_nutrition():
+    base_url = current_app.config["SLOW_SERVICE_BASE_URL"].rstrip("/")
+
+    urls = [
+        f"{base_url}/nutrition/eggs",
+        f"{base_url}/nutrition/tomatoes",
+        f"{base_url}/nutrition/chicken",
+    ]
+
+    async with httpx.AsyncClient() as client:
+        responses = await asyncio.gather(
+            *(client.get(url) for url in urls)
+        )
+
+    for response in responses:
+        response.raise_for_status()
+
+    return jsonify({
+        "eggs": responses[0].json(),
+        "tomatoes": responses[1].json(),
+        "chicken": responses[2].json(),
+    })
+```
+
+### Concurrent Async Measurement Command
+
+```bash
+for i in 1 2 3 4; do
+  echo ""
+  echo "===== Concurrent Async Run $i ====="
+  curl -sS \
+    -w '\n\nHTTP Status: %{http_code}\nTotal Time: %{time_total}s\n' \
+    http://127.0.0.1:5000/recipes/nutrition/compare
+done
+```
+
+### Concurrent Async Results
+
+| Run | Total Time |
+|---|---:|
+| 1 | 1.094291 s |
+| 2 | 1.024893 s |
+| 3 | 1.024078 s |
+| 4 | 1.027136 s |
+| Average | 1.042600 s |
+| Minimum | 1.024078 s |
+| Maximum | 1.094291 s |
+
+Timing range: 0.070213 seconds.
+
+Average overhead above the theoretical one-second
+concurrent service delay: approximately 0.042600 seconds.
+
+### Before-and-After Comparison
+
+| Metric | Sequential | Concurrent Async |
+|---|---:|---:|
+| Measurements | 4 | 4 |
+| Average latency | 3.058395 s | 1.042600 s |
+| Minimum latency | 3.034138 s | 1.024078 s |
+| Maximum latency | 3.102475 s | 1.094291 s |
+| Independent HTTP requests | 3 | 3 |
+| Execution model | Sequential | Concurrent |
+
+### Performance Calculations
+
+Absolute latency reduction:
+
+    3.058395 - 1.042600 = 2.015795 seconds
+
+Percentage latency reduction:
+
+    ((3.058395 - 1.042600) / 3.058395) * 100
+    = approximately 65.91%
+
+Speedup:
+
+    3.058395 / 1.042600
+    = approximately 2.93x
+
+### Interpretation
+
+The sequential implementation waits for each HTTP
+request to finish before starting the next request.
+
+The concurrent implementation allows the three
+independent I/O operations to overlap.
+
+Instead of waiting approximately three seconds for
+three separate service delays, the endpoint completes
+in approximately one second plus runtime overhead.
+
+asyncio.gather() preserves input ordering in its
+returned results, even if individual requests
+complete in a different order.
+
+The measured improvement is consistent with the
+expected behavior of concurrent asynchronous I/O.
+
+### Engineering Trade-offs
+
+Concurrent async is appropriate because the three
+HTTP requests are independent and I/O-bound.
+
+The implementation introduces additional considerations:
+
+- Upstream service capacity and rate limits.
+- HTTP connection limits.
+- Timeout and cancellation handling.
+- Partial failures and upstream HTTP errors.
+- Avoiding blocking operations inside async views.
+
+Under Flask's WSGI execution model, each incoming
+request still occupies a worker until completion.
+
+Reducing individual request latency does not
+automatically increase the number of available workers.
+
+### Measurement Limitations
+
+Both implementations were measured locally using
+curl's total wall-clock request time.
+
+Only four measurements were collected per implementation.
+
+These measurements demonstrate individual request
+latency improvements, not production throughput
+or maximum server concurrency.
+
+The concurrent timing values were recorded, but
+HTTP status and response equivalence require separate
+verification before final regression approval.
+
+### Conclusion
+
+Refactoring the endpoint from sequential blocking
+HTTP requests to concurrent asynchronous requests
+reduced average latency from 3.058395 seconds to
+1.042600 seconds.
+
+This represents:
+
+- Approximately 65.91% lower average latency.
+- Approximately 2.93x speedup.
+- Approximately 2.015795 seconds saved per request.
+
+The experiment demonstrates the practical benefits
+of asynchronous programming for independent,
+I/O-bound operations in a Flask API.
+
+Sequential baseline commit: 09336d0.
+
+Final response verification and regression testing pending.
+
+### Phase 3: Timeout and Graceful Fallback Handling
+
+A two-second timeout was implemented independently
+for each outbound nutrition request using
+asyncio.wait_for().
+
+Each ingredient is processed independently through
+asyncio.gather(), allowing successful results to be
+preserved when another request fails.
+
+### Fallback Policy
+
+Unavailable ingredients contain:
+
+- ingredient: requested ingredient name
+- unavailable: true
+- source: reason for the fallback
+
+Supported fallback sources:
+
+- fallback_timeout
+- fallback_connection_error
+- fallback_http_error
+- fallback_request_error
+- fallback_invalid_response
+
+No fabricated nutrition values are returned.
+
+### Experiment A: Slow Service Running
+
+Endpoint:
+
+GET /recipes/nutrition/compare
+
+Measurement command:
+
+```bash
+curl -sS \
+  -w '\n\nHTTP Status: %{http_code}\nTotal Time: %{time_total}s\n' \
+  http://127.0.0.1:5000/recipes/nutrition/compare
+```
+
+Observed results:
+
+- HTTP status: 200
+- Total response time: 1.097082 seconds
+- Successful ingredients: 3
+- Unavailable ingredients: 0
+
+Actual JSON response:
+
+```json
+{
+  "chicken": {
+    "calories": 271,
+    "carbs_g": 4.4,
+    "fat_g": 9.8,
+    "ingredient": "chicken",
+    "per": "100 g",
+    "protein_g": 5.1,
+    "took_seconds": 1.0
+  },
+  "eggs": {
+    "calories": 155,
+    "carbs_g": 1.1,
+    "fat_g": 11.0,
+    "ingredient": "eggs",
+    "per": "100 g",
+    "protein_g": 13.0,
+    "took_seconds": 1.0
+  },
+  "tomatoes": {
+    "calories": 18,
+    "carbs_g": 3.9,
+    "fat_g": 0.2,
+    "ingredient": "tomatoes",
+    "per": "100 g",
+    "protein_g": 0.9,
+    "took_seconds": 1.0
+  }
+}
+```
+
+Result: PASS.
+
+All three ingredients returned complete nutrition
+data within the configured timeout.
+
+### Experiment B: Slow Service Stopped
+
+The upstream service on port 5001 was stopped
+while the Recipe Box API remained running.
+
+Availability verification:
+
+```bash
+curl -i http://127.0.0.1:5001/health
+```
+
+Observed output:
+
+    curl: (7) Failed to connect to 127.0.0.1 port 5001
+    after 2 ms: Couldn't connect to server
+
+The same nutrition comparison request was repeated.
+
+Observed results:
+
+- HTTP status: 200
+- Total response time: 0.016765 seconds
+- Successful ingredients: 0
+- Unavailable ingredients: 3
+
+Actual JSON response:
+
+```json
+{
+  "chicken": {
+    "ingredient": "chicken",
+    "source": "fallback_connection_error",
+    "unavailable": true
+  },
+  "eggs": {
+    "ingredient": "eggs",
+    "source": "fallback_connection_error",
+    "unavailable": true
+  },
+  "tomatoes": {
+    "ingredient": "tomatoes",
+    "source": "fallback_connection_error",
+    "unavailable": true
+  }
+}
+```
+
+Result: PASS.
+
+The API remained responsive despite complete upstream
+service unavailability. Every unavailable ingredient
+was clearly identified without fabricated values.
+
+### Resilience Results Summary
+
+| Condition | HTTP Status | Total Time | Successful | Fallbacks |
+|---|---:|---:|---:|---:|
+| Service running | 200 | 1.097082 s | 3 | 0 |
+| Service stopped | 200 | 0.016765 s | 0 | 3 |
+| Controlled timeout | 200 | 2.018278 s | 2 | 1 |
+
+### HTTP Response Design
+
+HTTP 200 indicates that the API successfully generated
+the requested comparison response, including any
+explicitly marked unavailable ingredients.
+
+Clients must inspect the unavailable and source fields
+to determine whether nutrition data is complete.
+
+### Experiment C: Controlled Timeout and Partial Success
+
+A temporary in-memory replacement of the slow-service
+nutrition handler was used to introduce different delays
+without modifying the original app.py source file.
+
+Controlled upstream delays:
+
+- Eggs: 1 second
+- Tomatoes: 3 seconds
+- Chicken: 1 second
+
+The Recipe Box API retained its two-second timeout
+per outbound ingredient request.
+
+The same curl measurement command was used.
+
+Observed results:
+
+- HTTP status: 200
+- Total response time: 2.018278 seconds
+- Successful ingredients: 2
+- Timeout fallbacks: 1
+- Connection-error fallbacks: 0
+
+Actual JSON response:
+
+```json
+{
+  "chicken": {
+    "calories": 271,
+    "carbs_g": 4.4,
+    "fat_g": 9.8,
+    "ingredient": "chicken",
+    "per": "100 g",
+    "protein_g": 5.1,
+    "took_seconds": 1.0
+  },
+  "eggs": {
+    "calories": 155,
+    "carbs_g": 1.1,
+    "fat_g": 11.0,
+    "ingredient": "eggs",
+    "per": "100 g",
+    "protein_g": 13.0,
+    "took_seconds": 1.0
+  },
+  "tomatoes": {
+    "ingredient": "tomatoes",
+    "source": "fallback_timeout",
+    "unavailable": true
+  }
+}
+```
+
+Result: PASS.
+
+The tomato request exceeded its two-second timeout.
+The API returned a clearly marked fallback for tomatoes
+while preserving complete nutrition data for eggs
+and chicken.
+
+Total wall-clock latency exceeded the configured
+timeout by 0.018278 seconds (18.278 milliseconds).
+
+This confirms that the endpoint does not require every
+outbound request to succeed before returning useful data.
+
+### Timeout and Resilience Testing Limitations
+
+Stopping the upstream service triggers a connection
+failure rather than timeout expiration.
+
+The controlled three-second tomato delay separately
+verified actual timeout handling and partial success.
+
+The timeout applies to each outbound request.
+Overall endpoint latency can exceed the configured
+timeout because of scheduling, cancellation, response
+processing, and other application overhead.
+
+Cancellation of the local HTTP request does not
+guarantee cancellation of work on the upstream server.
+
+Additional HTTP error, general request error, and
+invalid JSON fallback branches have not yet been
+independently tested.
+
+These are local development experiments, not
+production load or scalability tests.
+
+### Execution-Model Justification
+
+Synchronous execution is straightforward but requires
+each independent HTTP request to finish before the
+next request begins.
+
+The measured sequential average was 3.058395 seconds.
+
+Threading could also overlap these I/O-bound requests,
+but it would introduce thread management and associated
+resource overhead.
+
+Async was selected because HTTPX provides an asynchronous
+client, and the three independent requests can overlap
+using asyncio.gather().
+
+The measured concurrent average before resilience
+handling was 1.042600 seconds, representing a 65.91%
+latency reduction and approximately 2.93x speedup.
+
+Async also supports independent timeout and cancellation
+handling without requiring a separate application-managed
+thread for each outbound request.
+
+The endpoint remains subject to Flask's WSGI worker
+limitations. These measurements demonstrate individual
+request latency, not production throughput.
+
+
+
+### Final Resilience Conclusion
+
+All three manual resilience experiments passed:
+
+- Normal operation returned all three nutrition results.
+- Complete upstream unavailability returned three
+  clearly marked connection-error fallbacks.
+- A controlled timeout returned two successful results
+  and one clearly marked timeout fallback.
+
+The endpoint demonstrates concurrent asynchronous I/O,
+independent request timeouts, graceful degradation,
+and preservation of successful partial results.
+
+No fabricated nutrition values were returned in any
+observed fallback response.
+
+Final regression testing and service restoration
+verification remain pending.

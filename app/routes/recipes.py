@@ -32,28 +32,68 @@ recipes_bp = Blueprint(
 )
 
 @recipes_bp.get("/nutrition/compare")
-def compare_recipe_nutrition():
+async def compare_recipe_nutrition():
     base_url = current_app.config["SLOW_SERVICE_BASE_URL"].rstrip("/")
+    timeout_seconds = 2.0
 
-    urls = [
-        f"{base_url}/nutrition/eggs",
-        f"{base_url}/nutrition/tomatoes",
-        f"{base_url}/nutrition/chicken",
-    ]
+    ingredients = ["eggs", "tomatoes", "chicken"]
 
-    with httpx.Client() as client:
-        responses = []
+    async def fetch_nutrition(client, ingredient):
+        url = f"{base_url}/nutrition/{ingredient}"
 
-        for url in urls:
-            response = client.get(url)
+        try:
+            response = await asyncio.wait_for(
+                client.get(url),
+                timeout=timeout_seconds,
+            )
+
             response.raise_for_status()
-            responses.append(response)
+            return response.json()
 
-    return jsonify({
-        "eggs": responses[0].json(),
-        "tomatoes": responses[1].json(),
-        "chicken": responses[2].json(),
-    })
+        except (asyncio.TimeoutError, httpx.TimeoutException):
+            return {
+                "ingredient": ingredient,
+                "unavailable": True,
+                "source": "fallback_timeout",
+            }
+
+        except httpx.ConnectError:
+            return {
+                "ingredient": ingredient,
+                "unavailable": True,
+                "source": "fallback_connection_error",
+            }
+
+        except httpx.HTTPStatusError:
+            return {
+                "ingredient": ingredient,
+                "unavailable": True,
+                "source": "fallback_http_error",
+            }
+
+        except httpx.RequestError:
+            return {
+                "ingredient": ingredient,
+                "unavailable": True,
+                "source": "fallback_request_error",
+            }
+
+        except ValueError:
+            return {
+                "ingredient": ingredient,
+                "unavailable": True,
+                "source": "fallback_invalid_response",
+            }
+
+    async with httpx.AsyncClient() as client:
+        results = await asyncio.gather(
+            *(
+                fetch_nutrition(client, ingredient)
+                for ingredient in ingredients
+            )
+        )
+
+    return jsonify(dict(zip(ingredients, results)))
 
 @recipes_bp.get("/nutrition")
 async def get_recipe_nutrition():
