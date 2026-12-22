@@ -7,12 +7,14 @@ import jwt
 
 from flask import Flask, jsonify, request
 from flask_sqlalchemy import SQLAlchemy
+from flask_migrate import Migrate
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.engine import URL
+from microservices.users_config import UsersConfig
 
 from werkzeug.security import (
     generate_password_hash,
@@ -32,6 +34,7 @@ from microservices.shared import (
 
 
 db = SQLAlchemy()
+migrate = Migrate()
 
 limiter = Limiter(
     key_func=get_remote_address,
@@ -114,16 +117,17 @@ def create_app(database_path=None, *, enable_rate_limits=True):
 
     app = Flask(__name__)
 
-    data_dir = PROJECT_ROOT / "microservices-data"
-    data_dir.mkdir(mode=0o700, exist_ok=True)
+    app.config.from_object(UsersConfig)
 
     if database_path is None:
-        database_path = data_dir / "users.db"
+        database_uri = UsersConfig.database_uri()
+    else:
+        database_uri = URL.create(
+            "sqlite",
+            database=str(database_path)
+        )
 
-    app.config["SQLALCHEMY_DATABASE_URI"] = URL.create(
-        "sqlite",
-        database=str(database_path)
-    )
+    app.config["SQLALCHEMY_DATABASE_URI"] = database_uri
 
     app.config[
         "SQLALCHEMY_TRACK_MODIFICATIONS"
@@ -133,10 +137,8 @@ def create_app(database_path=None, *, enable_rate_limits=True):
     app.config["RATELIMIT_HEADERS_ENABLED"] = True
 
     db.init_app(app)
+    migrate.init_app(app, db)
     limiter.init_app(app)
-
-    with app.app_context():
-        db.create_all()
 
     @app.errorhandler(429)
     def rate_limit_exceeded(error):

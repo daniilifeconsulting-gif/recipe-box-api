@@ -1,6 +1,8 @@
 """Isolated integration testing environment for Recipe Box."""
 
 from threading import Thread
+from pathlib import Path
+from flask_migrate import upgrade
 
 import pytest
 import requests
@@ -53,6 +55,15 @@ def services(tmp_path_factory):
         TEST_PASSWORD,
         method="pbkdf2:sha256",
     )
+
+    # Apply Users migrations before inserting test accounts.
+    users_migration_dir = (
+        Path(__file__).resolve().parent.parent
+        / "users_migrations"
+    )
+
+    with users_app.app_context():
+        upgrade(directory=str(users_migration_dir))
 
     # Create synthetic testing accounts.
     with users_app.app_context():
